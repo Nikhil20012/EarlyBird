@@ -1,0 +1,54 @@
+# Project configuration for EarlyBird
+# Update these values for your AWS account before running the pipeline.
+
+project:
+  name: earlybird
+  region: us-east-1
+
+s3:
+  bucket_name: earlybird-<YOUR_ACCOUNT_ID>  # S3 bucket names must be globally unique
+  raw_prefix: raw/freddie-mac/
+  processed_prefix: processed/
+  features_prefix: features/
+  model_prefix: model-artifacts/
+
+glue:
+  database_name: earlybird_db
+  crawler_name: freddie-mac-crawler
+
+emr:
+  cluster_name: earlybird-etl
+  instance_type: m5.xlarge
+  instance_count: 2  # 1 master + 1 core, minimum for cost
+  release_label: emr-7.0.0
+
+redshift:
+  cluster_identifier: earlybird-wh
+  node_type: dc2.large
+  number_of_nodes: 1  # single-node for cost, sufficient for sample data
+  database_name: mortgage_db
+  master_username: admin
+  # master_password goes in configs/secrets.yaml (gitignored)
+  port: 5439
+
+sagemaker:
+  training_instance_type: ml.m5.xlarge
+  endpoint_instance_type: ml.t2.medium  # cheapest option for serving
+  model_name: earlybird-lgbm
+
+lambda:
+  function_name: earlybird-predict
+  runtime: python3.11
+  timeout: 30
+  memory: 256
+
+step_functions:
+  state_machine_name: earlybird-pipeline
+
+# Freddie Mac sample data vintages to process
+# Each vintage is ~50K loans. Start with 2-3 years to keep costs low.
+data:
+  vintages:
+    - "2019"
+    - "2020"
+    - "2021"

@@ -1,0 +1,254 @@
+{
+  "Comment": "EarlyBird end-to-end pipeline: S3 check, Glue Crawler, EMR ETL, Redshift load, SageMaker training, endpoint deployment.",
+  "StartAt": "CheckS3Data",
+  "States": {
+
+    "CheckS3Data": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:listObjectsV2",
+      "Parameters": {
+        "Bucket.$": "$.s3_bucket",
+        "Prefix": "raw/freddie-mac/",
+        "MaxKeys": 1
+      },
+      "ResultPath": "$.s3_check",
+      "Next": "S3DataExists",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 2
+        }
+      ]
+    },
+
+    "S3DataExists": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.s3_check.KeyCount",
+          "NumericGreaterThan": 0,
+          "Next": "RunGlueCrawler"
+        }
+      ],
+      "Default": "NoDataFound"
+    },
+
+    "NoDataFound": {
+      "Type": "Fail",
+      "Error": "NoInputData",
+      "Cause": "No files found in s3://bucket/raw/freddie-mac/. Upload data before running the pipeline."
+    },
+
+    "RunGlueCrawler": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+      "Parameters": {
+        "Name": "freddie-mac-crawler"
+      },
+      "ResultPath": "$.crawler_result",
+      "Next": "WaitForCrawler",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 3
+        }
+      ]
+    },
+
+    "WaitForCrawler": {
+      "Type": "Wait",
+      "Seconds": 60,
+      "Next": "CheckCrawlerStatus"
+    },
+
+    "CheckCrawlerStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:glue:getCrawler",
+      "Parameters": {
+        "Name": "freddie-mac-crawler"
+      },
+      "ResultPath": "$.crawler_status",
+      "Next": "IsCrawlerDone"
+    },
+
+    "IsCrawlerDone": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.crawler_status.Crawler.State",
+          "StringEquals": "READY",
+          "Next": "RunEMRJob"
+        }
+      ],
+      "Default": "WaitForCrawler"
+    },
+
+    "RunEMRJob": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:addStep.sync",
+      "Parameters": {
+        "ClusterId.$": "$.emr_cluster_id",
+        "Step": {
+          "Name": "EarlyBird ETL and Feature Engineering",
+          "ActionOnFailure": "TERMINATE_CLUSTER",
+          "HadoopJarStep": {
+            "Jar": "command-runner.jar",
+            "Args": [
+              "spark-submit",
+              "--deploy-mode", "cluster",
+              "--conf", "spark.sql.adaptive.enabled=true",
+              "--conf", "spark.sql.shuffle.partitions=20",
+              "s3://$.s3_bucket/scripts/parse_and_join.py",
+              "--orig-path", "s3://$.s3_bucket/raw/freddie-mac/*/sample_orig_*.txt",
+              "--perf-path", "s3://$.s3_bucket/raw/freddie-mac/*/sample_perf_*.txt",
+              "--output-path", "s3://$.s3_bucket/processed/joined/"
+            ]
+          }
+        }
+      },
+      "ResultPath": "$.emr_step_result",
+      "Next": "RunFeatureEngineering",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 60,
+          "MaxAttempts": 2
+        }
+      ]
+    },
+
+    "RunFeatureEngineering": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:addStep.sync",
+      "Parameters": {
+        "ClusterId.$": "$.emr_cluster_id",
+        "Step": {
+          "Name": "EarlyBird Feature Engineering",
+          "ActionOnFailure": "TERMINATE_CLUSTER",
+          "HadoopJarStep": {
+            "Jar": "command-runner.jar",
+            "Args": [
+              "spark-submit",
+              "--deploy-mode", "cluster",
+              "--conf", "spark.sql.adaptive.enabled=true",
+              "--conf", "spark.sql.shuffle.partitions=20",
+              "s3://$.s3_bucket/scripts/build_features.py",
+              "--input-path", "s3://$.s3_bucket/processed/joined/",
+              "--output-path", "s3://$.s3_bucket/processed/features/"
+            ]
+          }
+        }
+      },
+      "ResultPath": "$.feature_step_result",
+      "Next": "LoadRedshift",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 60,
+          "MaxAttempts": 2
+        }
+      ]
+    },
+
+    "LoadRedshift": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:redshiftdata:executeStatement",
+      "Parameters": {
+        "ClusterIdentifier": "earlybird-wh",
+        "Database": "mortgage_db",
+        "Sql": "COPY fact_loan_features FROM 's3://earlybird-bucket/processed/features/' IAM_ROLE 'arn:aws:iam::role/earlybird-redshift-role' FORMAT AS PARQUET;",
+        "StatementName": "load-features"
+      },
+      "ResultPath": "$.redshift_result",
+      "Next": "TrainModel",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 3
+        }
+      ]
+    },
+
+    "TrainModel": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sagemaker:createTrainingJob.sync",
+      "Parameters": {
+        "TrainingJobName.$": "States.Format('earlybird-xgb-{}', $$.Execution.Name)",
+        "AlgorithmSpecification": {
+          "TrainingImage": "683313688378.dkr.ecr.us-east-1.amazonaws.com/sagemaker-xgboost:1.7-1",
+          "TrainingInputMode": "File"
+        },
+        "RoleArn.$": "$.sagemaker_role_arn",
+        "InputDataConfig": [
+          {
+            "ChannelName": "train",
+            "DataSource": {
+              "S3DataSource": {
+                "S3DataType": "S3Prefix",
+                "S3Uri.$": "States.Format('s3://{}/processed/features/', $.s3_bucket)"
+              }
+            }
+          }
+        ],
+        "OutputDataConfig": {
+          "S3OutputPath.$": "States.Format('s3://{}/model-artifacts/', $.s3_bucket)"
+        },
+        "ResourceConfig": {
+          "InstanceType": "ml.m5.xlarge",
+          "InstanceCount": 1,
+          "VolumeSizeInGB": 10
+        },
+        "StoppingCondition": {
+          "MaxRuntimeInSeconds": 3600
+        },
+        "HyperParameters": {
+          "max_depth": "5",
+          "eta": "0.03",
+          "subsample": "0.7",
+          "colsample_bytree": "0.7",
+          "num_round": "500",
+          "objective": "binary:logistic",
+          "eval_metric": "aucpr",
+          "scale_pos_weight": "100"
+        }
+      },
+      "ResultPath": "$.training_result",
+      "Next": "DeployEndpoint",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 120,
+          "MaxAttempts": 1
+        }
+      ]
+    },
+
+    "DeployEndpoint": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "earlybird-deploy-endpoint",
+        "Payload": {
+          "training_job_name.$": "$.training_result.TrainingJobName",
+          "model_artifact.$": "$.training_result.ModelArtifacts.S3ModelArtifacts"
+        }
+      },
+      "ResultPath": "$.deploy_result",
+      "Next": "PipelineComplete",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 2
+        }
+      ]
+    },
+
+    "PipelineComplete": {
+      "Type": "Succeed"
+    }
+  }
+}

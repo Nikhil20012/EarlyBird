@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.egg
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_meta
+
+# Data (raw Freddie Mac files should not be committed)
+data/
+*.csv
+*.txt.gz
+*.zip
+
+# AWS
+.aws/
+*.pem
+
+# Environment and secrets
+.env
+.env.*
+configs/secrets.yaml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Model artifacts (too large for git)
+models/
+*.pkl
+*.joblib
+*.tar.gz
