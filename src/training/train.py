@@ -135,11 +135,16 @@ def encode_categoricals(
 
         if fit:
             le = LabelEncoder()
-            df[col] = le.fit_transform(df[col])
+            # Include "unknown" in the vocabulary so unseen categories
+            # at serving time can map to it
+            all_values = list(df[col].unique())
+            if "unknown" not in all_values:
+                all_values.append("unknown")
+            le.fit(all_values)
+            df[col] = le.transform(df[col])
             encoders[col] = le
         else:
             le = encoders[col]
-            # Handle categories not seen during training
             known = set(le.classes_)
             df[col] = df[col].apply(lambda x: x if x in known else "unknown")
             df[col] = le.transform(df[col])

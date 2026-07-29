@@ -184,19 +184,23 @@ earlybird/
 ├── configs/
 │   └── project_config.yaml       AWS region, S3 bucket, cluster params
 ├── docs/
-│   └── folder_guide.md           Detailed description of each directory
+│   ├── folder_guide.md           Detailed description of each directory
+│   └── data_dictionary.md        Freddie Mac field reference (32 orig + 32 perf columns)
 ├── notebooks/                     EDA and prototyping (not part of the pipeline)
 ├── scripts/
 │   ├── check_aws_access.sh       Verify CLI config and service permissions
 │   ├── teardown.sh               Kill all billable resources in one shot
 │   └── cost_check.sh             Show what is currently running and billing
 ├── src/
+│   ├── ingestion/
+│   │   └── upload_to_s3.py       Upload raw files to S3, trigger Glue Crawler
 │   ├── etl/
 │   │   └── parse_and_join.py     PySpark: parse pipe-delimited files, join orig + perf
 │   ├── features/
 │   │   └── build_features.py     PySpark: rate incentive, burnout, seasoning, LTV refresh
 │   ├── warehouse/
-│   │   └── ddl.sql               Redshift star schema (5 dims, 2 facts, 2 views)
+│   │   ├── ddl.sql               Redshift star schema (5 dims, 2 facts, 2 views)
+│   │   └── load_redshift.py      Run DDL and COPY data from S3 into Redshift
 │   ├── training/
 │   │   └── train.py              XGBoost with temporal split and scale_pos_weight
 │   ├── serving/
@@ -204,6 +208,10 @@ earlybird/
 │   └── orchestration/
 │       └── state_machine.json    Step Functions pipeline definition
 ├── tests/
+│   ├── conftest.py               Path setup for imports
+│   ├── test_features.py          14 tests: rate incentive, burnout, seasoning, LTV, credit
+│   ├── test_lambda_handler.py    13 tests: risk tiers, encoding, API routing, error handling
+│   └── test_training.py          11 tests: temporal split, encoders, model artifacts
 ├── requirements.txt
 ├── LICENSE
 └── README.md
@@ -281,14 +289,17 @@ resources, `scripts/cost_check.sh` shows what is currently billing.
 - [x] XGBoost training with temporal split and class imbalance handling
 - [x] Lambda prediction handler (tested locally)
 - [x] Redshift star schema DDL (5 dims, 2 facts, 2 analytical views)
+- [x] Redshift load script (DDL runner + S3 COPY)
+- [x] S3 ingestion script with Glue Crawler trigger
 - [x] Step Functions state machine definition
-- [ ] S3 upload and Glue Crawler setup
-- [ ] EMR deployment
+- [x] Data dictionary (Freddie Mac field reference)
+- [x] Unit and integration tests (38 passing)
+- [ ] S3 upload and Glue Crawler deployment
+- [ ] EMR cluster deployment
 - [ ] Redshift cluster creation and data load
 - [ ] SageMaker training job
 - [ ] Lambda + API Gateway deployment
 - [ ] Step Functions deployment
-- [ ] Unit and integration tests
 
 ## Author
 
