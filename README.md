@@ -1,6 +1,6 @@
 <div align="center">
 
-# EarlyBird
+# 🏦 EarlyBird
 
 **Mortgage prepayment risk modeling on AWS with Freddie Mac loan-level data**
 
